@@ -49,15 +49,15 @@ export const TTS_LANGUAGE_TAG = "es";
 // Intervalo entre consultas a TtsVoices.isSpeaking() mientras se lee una respuesta en el chat
 // (mantiene visible el botón de detener hasta que la voz termina).
 export const TTS_SPEAKING_POLL_MS = 800;
-export const OBJECT_DETECTOR_MAX_RESULTS = 7;
-export const OBJECT_DETECTOR_SCORE_THRESHOLD = 0.3;
+export const OBJECT_DETECTOR_MAX_RESULTS = 12;
+export const OBJECT_DETECTOR_SCORE_THRESHOLD = 0.1;
 // Preset inicial para testear que MediaPipe+legacy siga funcionando tras portar LiteRT.
 // Cambiar a "litert" para probar el modelo nuevo (rice2.tflite + NMS manual).
 export const OBJECT_DETECTOR_PRESET = "litert" as const; //"mediapipe-legacy" | "litert"
 export const VOSK_MODEL_NAME = "model-es-es";
 
 // --- Detección / sampling (antes MIN_CONFIDENCE en app/monitoring/samplingUtils.ts) ---
-export const DEFAULT_DETECTION_CONFIDENCE_THRESHOLD = 0.3;
+export const DEFAULT_DETECTION_CONFIDENCE_THRESHOLD = 0.1;
 
 // --- SQLite (antes literales en database/Database.ts) ---
 export const SQLITE_DIR_NAME = "SQLite";
