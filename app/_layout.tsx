@@ -11,6 +11,8 @@ import LoadingScreen from '@/components/loading-screen';
 import FarmFormModal from '@/components/farm/FarmFormModal';
 import ToastHost from '@/components/ui/toast-host';
 import { useAppInitialization } from '@/hooks/use-app-initialization';
+import * as ScreenOrientation from 'expo-screen-orientation';
+import { useEffect } from 'react';
 
 export const unstable_settings = {
   anchor: '(tabs)',
@@ -18,6 +20,14 @@ export const unstable_settings = {
 
 export default function RootLayout() {
   const { loadPhase, error, ready, showFarmForm, setShowFarmForm } = useAppInitialization();
+  useEffect(() => {
+    async function lockOrientation() {
+      await ScreenOrientation.lockAsync(
+        ScreenOrientation.OrientationLock.PORTRAIT_UP
+      );
+    }
+    lockOrientation();
+  }, []);
 
   if (!ready) {
     return (
