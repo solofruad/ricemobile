@@ -57,6 +57,20 @@
       "expo-font",
       "react-native-enriched-markdown",
       "expo-secure-store",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Se necesita acceso a tus fotos para analizar imágenes de tu cultivo.",
+          "microphonePermission": false
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Se usa la ubicación GPS para trazar el contorno de tu terreno mientras lo recorres.",
+          "isAndroidBackgroundLocationEnabled": false
+        }
+      ],
       "./plugins/with-ricenative.js"
     ],
     "experiments": {
