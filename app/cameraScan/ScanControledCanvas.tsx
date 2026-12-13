@@ -86,11 +86,11 @@ const ScanControledCanvas = (props: ScanCanvasProps) => {
       detection: props.detection,
     };
 
+    // Monitoreo: el que recicla el módulo cierra la cámara; sin modal ni vuelta a la cámara.
     if (props.onSaveResult) {
       props.onSaveResult(result);
       setIsSaving(false);
       setIsSaved(true);
-      setIsModalVisible(true);
       return;
     }
 

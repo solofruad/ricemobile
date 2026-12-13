@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { Modal, View, Text, StyleSheet } from "react-native";
 import AppButton from "@/components/ui/app-button";
 
@@ -9,12 +9,25 @@ type SaveModalProps = {
 }
 
 export default function SaveModal ({isModalVisible,setIsModalVisible,goBackCamera}: SaveModalProps){
+  // Evita volver a la cámara dos veces si coinciden el botón y el temporizador.
+  const dismissedRef = useRef(false);
+
+  useEffect(() => {
+    if (isModalVisible) dismissedRef.current = false;
+  }, [isModalVisible]);
+
+  // Toda forma de cerrar la modal (botón, temporizador o atrás) devuelve a la cámara.
+  const dismiss = () => {
+    if (dismissedRef.current) return;
+    dismissedRef.current = true;
+    setIsModalVisible(false);
+    goBackCamera();
+  };
+
   useEffect(() => {
     let timer: number;
     if (isModalVisible) {
-      timer = setTimeout(() => {
-        setIsModalVisible(false);
-      }, 3500);
+      timer = setTimeout(dismiss, 3500);
     }
     return () => {
       if (timer) {
@@ -27,14 +40,12 @@ export default function SaveModal ({isModalVisible,setIsModalVisible,goBackCamer
             animationType="fade"
             transparent={true}
             visible={isModalVisible}
-            onRequestClose={() => {
-              setIsModalVisible(false);
-            }}
+            onRequestClose={dismiss}
           >
             <View style={styles.centeredView}>
               <View style={styles.modalView}>
                 <Text style={styles.modalText}>El resultado del escaneo ha sido guardado.</Text>
-                <AppButton title="Cerrar" onPress={() => {setIsModalVisible(false); goBackCamera();}} />
+                <AppButton title="Cerrar" onPress={dismiss} />
               </View>
             </View>
           </Modal>;
