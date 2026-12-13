@@ -22,20 +22,6 @@ export default class History{
   elements: Array<HistoryElement> = [];
 
   addElement(element: HistoryElement){
-    if(element.operation == PATH_OP.INSERT){
-      if(!element.after){
-        //!throw err
-      }
-    }else if(element.operation == PATH_OP.MOVE){
-      if(!element.before || !element.after){
-        //!throw err
-      }
-    }else if(element.operation == PATH_OP.DELETE){
-      if(!element.before){
-        //!throw err
-      }
-    }
-
     this.elements.push(element);
   }
 
@@ -45,37 +31,20 @@ export default class History{
       return null;
     }
     const path = paths.get(element.path);
-    // console.log(path?.printVertexConections())
     if(!path){
-      //!throw err
       return null;
     }
+
     if(element.operation == PATH_OP.INSERT){
-      if(!element.after){
-        //!throw err
-        return null;
-      }
-      console.log(element.vertexId);
-      console.log(element.prevId, element.nextId);
-      console.log(path.deleteVertexBetween(element.prevId!, element.nextId!));
+      const vertex = path.vertices.get(element.vertexId);
+      if(!vertex) return null;
+      path.deleteVertex(vertex);
     }else if(element.operation == PATH_OP.MOVE){
-      if(!element.before || !element.after){
-        //!throw err
-        return null;
-      }
-      console.log("moving vertex with id "+element.vertexId+" to before coords");
-      console.log(path.vertices);
-      console.log(path.vertices.get(element.vertexId)?.getAsPoint());
+      if(!element.before) return null;
       path.moveVertex(element.vertexId, element.before.x, element.before.y);
-      console.log(path.vertices.get(element.vertexId)?.getAsPoint());
     }else if(element.operation == PATH_OP.DELETE){
-      if(!element.before){
-        //!throw err
-        return null;
-      }
-      console.log("adding vertex with id "+element.vertexId+" to before coords");
-      console.log(element.prevId, element.nextId);
-      path.addVertexBetween(new Vertex(element.before.x, element.before.y, element.vertexId), element.prevId!, element.nextId!) ;
+      if(!element.before) return null;
+      path.restoreVertex(new Vertex(element.before.x, element.before.y, element.vertexId), element.prevId, element.nextId);
     }
     return [element.path, path];
   }

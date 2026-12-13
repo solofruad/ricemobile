@@ -15,6 +15,7 @@ import MonCanvas from "./MonCanvas";
 import EditorActionButton from "./components/EditorActionButton";
 import EditorPanel from "./components/EditorPanel";
 import Path from "./path/Path";
+import { toScreen } from "./drawingUtilities/coordinates";
 import Vertex from "./path/Vertex";
 import SamplingsTable from "@/database/tables/SamplingsTable";
 import MonitoringsTable from "@/database/tables/MonitoringsTable";
@@ -80,8 +81,9 @@ export default function Sampling(props: SamplingProps) {
   const animHelpTextOpacity = useSharedValue(1);
   const animPolygonDisplace = useSharedValue(0);
 
-  const polygon = useRef(new Path(props.drawingData?.polygon || []));
-  const samplingPath = useRef(new Path(props.drawingData?.samplingPath || []));
+  // Lo guardado está en unidades de referencia: se pasa a píxeles de esta pantalla.
+  const polygon = useRef(new Path(toScreen(props.drawingData?.polygon || [])));
+  const samplingPath = useRef(new Path(toScreen(props.drawingData?.samplingPath || []), false));
 
   const completenessPerSamplingPoint = useSharedValue<Array<number>>([]);
 

@@ -20,6 +20,10 @@ import { useModuleTour } from "@/hooks/useModuleTour";
 import { TOUR_IDS } from "@/constants/tours/tourIds";
 import { buildMonEditTourSteps } from "@/constants/tours/monEdit";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { toReference, toScreen } from "./drawingUtilities/coordinates";
+import GpsTracer from "./GpsTracer";
+import { defaultSamplingPathInside, fitWithRotation, MeterPoint } from "./gps/geo";
+import { GPS_FIT_HANDLE_MARGIN_PX, GPS_FIT_MIN_SPAN_M, GPS_FIT_ROTATION_TOLERANCE } from "@/constants/config";
 
 export type MonitorDrawingData = {
   polygon: PolygonSharedValue;
@@ -48,14 +52,6 @@ const samplingPathBasePoints = [
   { x: 280, y: 450 },
 ];
 
-// Ancho lógico del dispositivo de referencia ( adb shell wm size: 720x1560, density 280 )
-const REFERENCE_SCREEN_WIDTH = 720 / 1.75;
-
-const scaleToScreenWidth = (points: Point[]) => {
-  const factor = Dimensions.get("screen").width / REFERENCE_SCREEN_WIDTH;
-  return points.map((p) => ({ x: p.x * factor, y: p.y * factor }));
-};
-
 enum MONITOR_MODE {
   EDIT,
   DELETE,
@@ -80,6 +76,7 @@ export default function MonEdit(props: MonEditProps) {
   const [showResetModal, setShowResetModal] = useState(false);
   const [showWVertexInfluenceJS, setShowWVertexInfluenceJS] = useState(false);
   const [modeJS, setModeJS] = useState<MONITOR_MODE>(MONITOR_MODE.EDIT);
+  const [showGpsTracer, setShowGpsTracer] = useState(false);
 
   const resetUndoRef = useRef<View | null>(null);
   const helpRef = useRef<View | null>(null);
@@ -103,8 +100,9 @@ export default function MonEdit(props: MonEditProps) {
   const vertexToEditId = useSharedValue<string | null>(null);
   const pathToEdit = useSharedValue<EDIT_PATH>(EDIT_PATH.NONE);
   
-  const polygon = useRef(new Path(props.drawingData?.polygon || scaleToScreenWidth(polygonBasePoints)));
-  const samplingPath = useRef(new Path(props.drawingData?.samplingPath || scaleToScreenWidth(samplingPathBasePoints)));
+  // Lo guardado está en unidades de referencia: se pasa a píxeles de esta pantalla.
+  const polygon = useRef(new Path(toScreen(props.drawingData?.polygon || polygonBasePoints)));
+  const samplingPath = useRef(new Path(toScreen(props.drawingData?.samplingPath || samplingPathBasePoints), false));
   const history = useRef(new History());
 
   const polygonSharedData = useSharedValue<PolygonSharedValue>([]);
@@ -124,6 +122,14 @@ export default function MonEdit(props: MonEditProps) {
     dims.current = { x:width, y:height };
   };
 
+  // Posición de los botones flotantes (mismas coordenadas que el lienzo), para que
+  // el encuadre del trazado GPS no deje vértices debajo de ellos.
+  type PanelRect = { x: number; y: number; width: number; height: number };
+  const panelRects = useRef<{ help?: PanelRect; resetUndo?: PanelRect; modes?: PanelRect }>({});
+  const trackPanel = (key: "help" | "resetUndo" | "modes") => (event: LayoutChangeEvent) => {
+    panelRects.current[key] = event.nativeEvent.layout;
+  };
+
   const isPointInsideBounds = (point: Point)=>{
     return  point.x > BOUNDS.left && 
             point.x < dims.current.x -BOUNDS.right &&
@@ -131,18 +137,25 @@ export default function MonEdit(props: MonEditProps) {
             point.y < dims.current.y - BOUNDS.bottom
   }
 
+  // Vértice más cercano al dedo entre el polígono y el recorrido (sin prioridad fija).
+  const findNearestVertex = (point: Point): { vertex: Vertex; path: EDIT_PATH } | null => {
+    const inPolygon = polygon.current.getNearestVertexWithDistance(point);
+    const inSampling = samplingPath.current.getNearestVertexWithDistance(point);
+    if (inPolygon && (!inSampling || inPolygon.distance <= inSampling.distance)) {
+      return { vertex: inPolygon.vertex, path: EDIT_PATH.POLYGON };
+    }
+    if (inSampling) {
+      return { vertex: inSampling.vertex, path: EDIT_PATH.W_PATH };
+    }
+    return null;
+  };
+
   // MANEJADORES DE GESTOS (Pasados a MonCanvas)
   const handlePanStart = useCallback((point: Point) => {
     if (mode.value !== MONITOR_MODE.EDIT) return;
-    let vertex;
-    if ((vertex = polygon.current.getNearestVertexToGivenPoint(point))) {
-      pathToEdit.value = EDIT_PATH.POLYGON;
-    } else if ((vertex = samplingPath.current.getNearestVertexToGivenPoint(point))) {
-      pathToEdit.value = EDIT_PATH.W_PATH;
-    } else {
-      pathToEdit.value = EDIT_PATH.NONE;
-    }
-    vertexToEditId.value = vertex ? vertex.id : null;
+    const nearest = findNearestVertex(point);
+    pathToEdit.value = nearest ? nearest.path : EDIT_PATH.NONE;
+    vertexToEditId.value = nearest ? nearest.vertex.id : null;
   }, []);
 
   const handlePan = useCallback((point: Point) => {
@@ -170,7 +183,10 @@ export default function MonEdit(props: MonEditProps) {
         ) && isPointInsideBounds(point)
       ) {
         before = dataJS.current.vertices.get(vertexToEditId.value)?.getAsPoint() as Point;
-        dataJS.current = new Path(sharedData.value.map((v) => ({ x: v.x, y: v.y, id: v.id })));
+        dataJS.current = new Path(
+          sharedData.value.map((v) => ({ x: v.x, y: v.y, id: v.id })),
+          pathToEdit.value === EDIT_PATH.POLYGON
+        );
       } else {
         Vibration.vibrate(50);
       }
@@ -192,47 +208,32 @@ export default function MonEdit(props: MonEditProps) {
   const handleTap = useCallback((point: Point) => {
     if (mode.value === MONITOR_MODE.LOCK) return;
 
-    let pathToChange = EDIT_PATH.NONE;
-    let result: VERTEX_OPERATION;
-
     if (mode.value === MONITOR_MODE.DELETE) {
-      let vertex: Vertex | null;
-      if ((vertex = polygon.current.getNearestVertexToGivenPoint(point))) {
-        pathToChange = EDIT_PATH.POLYGON;
-      } else if ((vertex = samplingPath.current.getNearestVertexToGivenPoint(point))) {
-        pathToChange = EDIT_PATH.W_PATH;
-      }
-      if (vertex) {
-        const sharedData = pathToChange === EDIT_PATH.POLYGON ? polygonSharedData : samplingPathSharedData;
-        const currentData = [...sharedData.value];
-        const index = currentData.findIndex((v) => v.id === vertex?.id);
-
-        if (index !== -1) {
-          currentData.splice(index, 1);
-          sharedData.value = currentData;
-        }
-
-        let pathIsContained = true;
+      const nearest = findNearestVertex(point);
+      if (nearest) {
+        const { vertex, path: pathToChange } = nearest;
         const dataJS = pathToChange === EDIT_PATH.POLYGON ? polygon : samplingPath;
+        const vertexPosition = vertex.getAsPoint();
 
-        if (pathToChange === EDIT_PATH.POLYGON && (pathIsContained = Path.isOnePathInsideAnother(currentData, samplingPathSharedData.value))) {
-          result = polygon.current.deleteVertex(vertex);
-        } else if (pathToChange === EDIT_PATH.W_PATH) {
-          result = samplingPath.current.deleteVertex(vertex);
+        // Al quitar un vértice del polígono el recorrido debe seguir dentro.
+        let canDelete = true;
+        if (pathToChange === EDIT_PATH.POLYGON) {
+          const remaining = polygonSharedData.value.filter((v) => v.id !== vertex.id);
+          canDelete = Path.isOnePathInsideAnother(remaining, samplingPathSharedData.value);
         }
-        
-        //@ts-ignore
-        if (!pathIsContained || result !== VERTEX_OPERATION.VERTEX_DELETED) {
+
+        const result = canDelete ? dataJS.current.deleteVertex(vertex) : null;
+        if (result !== VERTEX_OPERATION.VERTEX_DELETED) {
           showToast("No se puede eliminar ese vértice");
           Vibration.vibrate(50);
         } else {
           history.current.addElement({
             path: pathToChange,
             operation: PATH_OP.DELETE,
-            vertexId: dataJS.current.lastVertexDeleted?.id as string,
-            prevId: dataJS.current.lastEdgesEdited[0] as string,
-            nextId: dataJS.current.lastEdgesEdited[1] as string,
-            before: point,
+            vertexId: vertex.id,
+            prevId: dataJS.current.lastEdgesEdited[0],
+            nextId: dataJS.current.lastEdgesEdited[1],
+            before: vertexPosition,
           });
         }
       }
@@ -241,22 +242,31 @@ export default function MonEdit(props: MonEditProps) {
     }
 
     vertexToEditId.value = null;
-    if ((result = polygon.current.addVertexInPoint(point)) === VERTEX_OPERATION.POINT_TOO_FAR_OF_PATH) {
-      if (Path.isPointInsidePolygon(polygonSharedData.value, point) && (result = samplingPath.current.addVertexInPoint(point)) === VERTEX_OPERATION.VERTEX_ADDED) {
-        pathToChange = EDIT_PATH.W_PATH;
-      }
-    } else if (result === VERTEX_OPERATION.VERTEX_ADDED) {
+    // Tocar cerca de un vértice existente es un intento de seleccionarlo, no de agregar.
+    if (findNearestVertex(point)) return;
+
+    const polygonDistance = polygon.current.getNearestEdgeDistance(point);
+    const samplingDistance = Path.isPointInsidePolygon(polygonSharedData.value, point)
+      ? samplingPath.current.getNearestEdgeDistance(point)
+      : null;
+
+    let pathToChange: EDIT_PATH;
+    if (polygonDistance !== null && (samplingDistance === null || polygonDistance <= samplingDistance)) {
       pathToChange = EDIT_PATH.POLYGON;
+    } else if (samplingDistance !== null) {
+      pathToChange = EDIT_PATH.W_PATH;
+    } else {
+      return;
     }
 
-    if (result === VERTEX_OPERATION.VERTEX_ADDED) {
-      const dataJS = pathToChange === EDIT_PATH.POLYGON ? polygon : samplingPath;
+    const dataJS = pathToChange === EDIT_PATH.POLYGON ? polygon : samplingPath;
+    if (dataJS.current.addVertexInPoint(point) === VERTEX_OPERATION.VERTEX_ADDED) {
       history.current.addElement({
         path: pathToChange,
         operation: PATH_OP.INSERT,
         vertexId: dataJS.current.lastVertexAdded?.id as string,
-        prevId: dataJS.current.lastEdgesEdited[0] as string,
-        nextId: dataJS.current.lastEdgesEdited[1] as string,
+        prevId: dataJS.current.lastEdgesEdited[0],
+        nextId: dataJS.current.lastEdgesEdited[1],
         after: point,
       });
       generateSharedValue();
@@ -278,6 +288,34 @@ export default function MonEdit(props: MonEditProps) {
 
   const colorBasedInMonitorMode = (desiredMode: MONITOR_MODE) => {
     return modeJS === desiredMode ? MD2Colors.green600 : MD3Colors.neutral40;
+  };
+
+  /**
+   * Recibe el polígono recorrido (en metros), lo gira y escala para que ocupe la
+   * mayor parte del espacio libre y genera una W dentro. El espacio libre es la
+   * franja de la zona editable (BOUNDS) que queda entre el botón de ayuda y los
+   * paneles de abajo, medidos en pantalla.
+   */
+  const handleGpsFinish = (polygonMeters: MeterPoint[]) => {
+    const m = GPS_FIT_HANDLE_MARGIN_PX;
+    const { help, resetUndo, modes } = panelRects.current;
+    const top = Math.max(BOUNDS.top, help ? help.y + help.height : 0) + m;
+    const bottom = Math.min(dims.current.y - BOUNDS.bottom, resetUndo?.y ?? Infinity, modes?.y ?? Infinity) - m;
+    const area = {
+      x: BOUNDS.left + m,
+      y: top,
+      width: dims.current.x - BOUNDS.left - BOUNDS.right - 2 * m,
+      height: bottom - top,
+    };
+    const { points: polygonPoints } = fitWithRotation(polygonMeters, area, GPS_FIT_MIN_SPAN_M, GPS_FIT_ROTATION_TOLERANCE);
+
+    history.current = new History();
+    polygon.current = new Path(polygonPoints);
+    samplingPath.current = new Path(defaultSamplingPathInside(polygonPoints), false);
+    generateSharedValue();
+    changeMode(MONITOR_MODE.EDIT);
+    setShowGpsTracer(false);
+    showToast("Trazado GPS listo: ajuste el recorrido de muestreo");
   };
 
   const undoAction = ()=>{
@@ -317,12 +355,12 @@ export default function MonEdit(props: MonEditProps) {
       </Text>
 
       {/* BOTÓN AYUDA: Lanza el tour interactivo del módulo */}
-      <View style={{ position: "absolute", right: 4, top: insets.top + 8 }} ref={helpRef} collapsable={false}>
+      <View style={{ position: "absolute", right: 4, top: insets.top + 8 }} ref={helpRef} collapsable={false} onLayout={trackPanel("help")}>
         <HowItWorksButton onPress={handleStartTour} />
       </View>
 
       {/* BOTÓN DESHACER (UNDO) */}
-      <View ref={resetUndoRef} collapsable={false} style={{ position: "absolute", left: 4, bottom: 6 }}>
+      <View ref={resetUndoRef} collapsable={false} onLayout={trackPanel("resetUndo")} style={{ position: "absolute", left: 4, bottom: 6 }}>
         <EditorPanel>
           <EditorActionButton icon="restart" action={() => setShowResetModal(true)} />
           <EditorActionButton icon="undo" action={undoAction} />
@@ -330,8 +368,9 @@ export default function MonEdit(props: MonEditProps) {
       </View>
 
       {/* PANEL DE ACCIONES Y MODOS */}
-      <View ref={modesRef} collapsable={false} style={{ position: "absolute", right: 4, bottom: 6 }}>
+      <View ref={modesRef} collapsable={false} onLayout={trackPanel("modes")} style={{ position: "absolute", right: 4, bottom: 6 }}>
         <EditorPanel flexDirection="row">
+          <EditorActionButton icon="crosshairs-gps" action={() => setShowGpsTracer(true)} />
           <EditorActionButton iconColor={colorBasedInMonitorMode(MONITOR_MODE.EDIT)} icon="pencil" action={() => changeMode(MONITOR_MODE.EDIT)} />
           <EditorActionButton iconColor={showWVertexInfluenceJS ? MD2Colors.green600 : MD3Colors.neutral40} icon="texture-box" action={toggleWVertexInfluence} />
           <EditorActionButton iconColor={colorBasedInMonitorMode(MONITOR_MODE.DELETE)} icon="trash-can-outline" action={() => changeMode(MONITOR_MODE.DELETE)} />
@@ -349,8 +388,8 @@ export default function MonEdit(props: MonEditProps) {
               title="Aceptar"
               onPress={() => {
                 history.current = new History();
-                polygon.current = new Path(scaleToScreenWidth(polygonBasePoints));
-                samplingPath.current = new Path(scaleToScreenWidth(samplingPathBasePoints));
+                polygon.current = new Path(toScreen(polygonBasePoints));
+                samplingPath.current = new Path(toScreen(samplingPathBasePoints), false);
                 generateSharedValue();
                 setShowResetModal(false);
               }}
@@ -376,8 +415,9 @@ export default function MonEdit(props: MonEditProps) {
               onPress={() => {
                 setShowEditEndModal(false);
                 MonitorDrawingsTable.insert({
-                  polygon: polygon.current.generateLinkedList(),
-                  samplingPath: samplingPath.current.generateLinkedList(),
+                  // Se guarda en unidades de referencia, independiente de esta pantalla.
+                  polygon: toReference(polygon.current.generateLinkedList()),
+                  samplingPath: toReference(samplingPath.current.generateLinkedList()),
                   })
                   .then(newDrawingId => MonitoringsTable.insert({ id_monitor_drawing: newDrawingId }))
                   .then(newMonitoringId => props.tryGoToSamplingMode(newMonitoringId))
@@ -388,6 +428,11 @@ export default function MonEdit(props: MonEditProps) {
           </View>
         </View>
       </Modal>
+
+      {/* TRAZADO CON GPS: el permiso se pide recién al abrir esta pantalla */}
+      {showGpsTracer && (
+        <GpsTracer onFinish={handleGpsFinish} onCancel={() => setShowGpsTracer(false)} />
+      )}
     </>
   );
 }

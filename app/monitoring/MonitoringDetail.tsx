@@ -8,7 +8,8 @@ import { Point } from "@/types/types";
 import ScanCanvas from "../cameraScan/ScanCanvas";
 import MonCanvas from "./MonCanvas";
 import Path from "./path/Path";
-import { PolygonSharedValue } from "./MonCanvas";
+import { PolygonSharedValue, VertexSharedValue } from "./MonCanvas";
+import { toScreen } from "./drawingUtilities/coordinates";
 import { MonitoringDetailData } from "./MonitoringsPanel";
 import { SamplingData, summarizeDetections, computeHealthPerPointFiltered, computeDiseaseDistribution, computeIncidenceByZone, MIN_CONFIDENCE } from "./samplingUtils";
 import { getDiseaseColorMap, getDiseaseColor } from "./diseaseColors";
@@ -63,15 +64,18 @@ export default function MonitoringDetail(props: MonitoringDetailProps) {
   const animSamplesBottom = useSharedValue(-160);
   const animPolygonDisplace = useSharedValue(0);
 
-  const polygonSharedData = useSharedValue<PolygonSharedValue>(monitoring.polygon || []);
-  const samplingPathSharedData = useSharedValue<PolygonSharedValue>(monitoring.samplingPath || []);
+  // Lo guardado está en unidades de referencia: se pasa a píxeles de esta pantalla.
+  const screenPolygon = useMemo(() => toScreen<VertexSharedValue>(monitoring.polygon || []), [monitoring.polygon]);
+  const screenSamplingPath = useMemo(() => toScreen<VertexSharedValue>(monitoring.samplingPath || []), [monitoring.samplingPath]);
+  const polygonSharedData = useSharedValue<PolygonSharedValue>(screenPolygon);
+  const samplingPathSharedData = useSharedValue<PolygonSharedValue>(screenSamplingPath);
   const healthPerSamplingPoint = useSharedValue<number[]>(computeHealthPerPointFiltered(samplings, null));
 
   useEffect(() => {
     healthPerSamplingPoint.value = computeHealthPerPointFiltered(samplings, selectedDisease === "__all__" ? null : selectedDisease);
   }, [selectedDisease]);
 
-  const samplingPath = useRef(new Path(monitoring.samplingPath || []));
+  const samplingPath = useRef(new Path(screenSamplingPath, false));
   const vertexIndexRef = useRef(-1);
 
   const summary = useMemo(() => summarizeDetections(samplings), [samplings]);

@@ -69,3 +69,35 @@ export const INTERVAL_DAYS_SHOW_FORM = 15;
 // --- Logs de peticiones (Riceback + LLM local) ---
 export const API_LOGS_MAX_ENTRIES = 70;
 export const API_LOGS_BODY_MAX_CHARS = 5000;
+
+// --- Trazado del terreno con GPS (app/monitoring/GpsTracer.tsx, app/monitoring/gps/) ---
+// Precisión (m) desde la que se considera buena la señal y se permite Iniciar.
+export const GPS_READY_ACCURACY_M = 10;
+// Precisión (m) por debajo de la cual el indicador se muestra en verde.
+export const GPS_EXCELLENT_ACCURACY_M = 5;
+// Al marcar un punto se descartan las lecturas con precisión peor que esto (m).
+export const GPS_MARK_MAX_ACCURACY_M = 15;
+// Tiempo (ms) durante el que se promedian lecturas al marcar un punto.
+export const GPS_MARK_AVERAGE_MS = 3000;
+// Distancia mínima (m) entre un punto marcado y el anterior.
+export const GPS_MIN_DISTANCE_BETWEEN_POINTS_M = 2;
+// Aviso "cerca del inicio": distancia <= max(precisión, MIN) + MARGIN (m), con 3 o más puntos.
+export const GPS_NEAR_START_MARGIN_M = 5;
+export const GPS_NEAR_START_MIN_ACCURACY_M = 3;
+// Frecuencia de actualización del GPS mientras se traza (sólo en primer plano).
+export const GPS_UPDATE_INTERVAL_MS = 1000;
+export const GPS_UPDATE_DISTANCE_M = 0;
+// Lecturas recientes que se guardan para promediar (ms).
+export const GPS_FIX_BUFFER_MS = 15_000;
+// Si en la ventana de promedio no llegó ninguna lectura, se acepta la última si es así de reciente (ms).
+export const GPS_LAST_FIX_MAX_AGE_MS = 5000;
+// Rastro caminado: lecturas con precisión peor que esto (m) no se dibujan; máximo de puntos guardados.
+export const GPS_TRAIL_MAX_ACCURACY_M = 20;
+export const GPS_TRAIL_MAX_POINTS = 3000;
+// Encuadre automático (vista en vivo sin girar; editor girando para usar la mayor área).
+// Margen al borde (px) para que no se corten los círculos de los vértices ni el punto de posición.
+export const GPS_FIT_HANDLE_MARGIN_PX = 14;
+// Tamaño mínimo (m) del encuadre; sólo evita dividir entre cero si todo está en un mismo punto.
+export const GPS_FIT_MIN_SPAN_M = 1;
+// En el editor no se gira el trazado si sin girar ya ocupa al menos esta fracción de la mejor escala.
+export const GPS_FIT_ROTATION_TOLERANCE = 0.99;

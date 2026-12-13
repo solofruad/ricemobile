@@ -1,7 +1,6 @@
 import { Point } from "@/types/types";
 import Edge from "./Edge";
 import Vertex from "./Vertex";
-import { PolygonSharedValue } from "../MonCanvas";
 
 export enum VERTEX_OPERATION {
   VERTEX_ADDED,
@@ -15,182 +14,188 @@ export enum VERTEX_OPERATION {
 }
 
 const DISTANCE_FOR_VERTEX_SELECT = 32;
+const DISTANCE_FOR_VERTEX_ADD = 32;
+
+// Un polígono cerrado necesita al menos 3 vértices (el backend lo exige);
+// una ruta abierta, al menos 2.
+const MIN_VERTEXES_CLOSED = 3;
+const MIN_VERTEXES_OPEN = 2;
+
+type PathPoint = Point | { x: number; y: number; id: string };
 
 export default class Path {
   vertices: Map<string,Vertex> = new Map();
-  endVertexes: Array<Vertex> = [];//TODO: implement it, atleast for open paths
+  /**
+   * [inicio, fin] del recorrido. En una ruta cerrada sólo importa el inicio
+   * (desde donde se genera la lista ordenada de vértices).
+   */
+  endVertexes: Array<Vertex> = [];
   edges: Array<Edge> = [];
+  closed: boolean;
 
-  lastEdgesEdited:Array<string> = []; //the edges affected by the last adition or deletion of a vertex
-  lastVertexAdded:Vertex|null = null; 
+  lastEdgesEdited: Array<string | undefined> = []; //[anterior, siguiente] del vértice agregado o eliminado
+  lastVertexAdded:Vertex|null = null;
   lastVertexDeleted: Vertex|null = null;
 
-  constructor(points: Array<Point|{ x: number; y: number; id: string }> = []){
+  constructor(points: Array<PathPoint> = [], closed: boolean = true){
+    this.closed = closed;
     this.instanceBasePolygon(points);
   }
 
-  private instanceBasePolygon(points: Array<Point|{ x: number; y: number; id: string }> = []) {
+  private instanceBasePolygon(points: Array<PathPoint> = []) {
     const vertexes = points.map((v): Vertex => new Vertex(v.x, v.y, ('id' in v ? v.id : undefined)));
     vertexes.forEach(vertex => this.vertices.set(vertex.id, vertex));
-    for (let index = 0; index < vertexes.length; index++) {
+
+    const edgeCount = vertexes.length < 2 ? 0 : (this.closed ? vertexes.length : vertexes.length - 1);
+    for (let index = 0; index < edgeCount; index++) {
       const vertexA = vertexes[index];
       const vertexB = vertexes[(index + 1) % vertexes.length];
       this.edges.push(new Edge(vertexA, vertexB));
     }
-    //console.info("vertexes", vertexes);
-    this.endVertexes = [vertexes[0], vertexes.at(-1) as Vertex];
-    //console.info("end vertexes", this.endVertexes);
+
+    this.endVertexes = vertexes.length ? [vertexes[0], vertexes[vertexes.length - 1]] : [];
   }
 
-  getNearestVertexToGivenPoint(point: Point): Vertex | null {
-    let res = null;
+  /** El vértice más cercano al punto dentro del radio de selección, con su distancia. */
+  getNearestVertexWithDistance(point: Point): { vertex: Vertex; distance: number } | null {
+    let res: { vertex: Vertex; distance: number } | null = null;
     for (const vertex of this.vertices.values()) {
       const distance = Math.sqrt( ( (vertex.x - point.x) **2) + ( (vertex.y - point.y) **2) );
-      if(distance < DISTANCE_FOR_VERTEX_SELECT){
-        res = vertex;
-        break;
+      if (distance < DISTANCE_FOR_VERTEX_SELECT && (!res || distance < res.distance)) {
+        res = { vertex, distance };
       }
-    };
+    }
     return res;
   }
 
-  
+  getNearestVertexToGivenPoint(point: Point): Vertex | null {
+    return this.getNearestVertexWithDistance(point)?.vertex ?? null;
+  }
+
+  /** La arista más cercana al punto dentro del radio para agregar vértices. */
+  private getNearestEdge(point: Point): { edge: Edge; distance: number } | null {
+    let res: { edge: Edge; distance: number } | null = null;
+    for (const edge of this.edges) {
+      const distance = edge.distanceToPoint(point);
+      if (distance !== null && distance < DISTANCE_FOR_VERTEX_ADD && (!res || distance < res.distance)) {
+        res = { edge, distance };
+      }
+    }
+    return res;
+  }
+
+  /** Distancia a la arista donde se insertaría un vértice en ese punto, o null si no se puede. */
+  getNearestEdgeDistance(point: Point): number | null {
+    if (this.getNearestVertexToGivenPoint(point)) return null;
+    return this.getNearestEdge(point)?.distance ?? null;
+  }
+
+  private insertVertexInEdge(edge: Edge, vertex: Vertex) {
+    this.lastEdgesEdited = [edge.vertices.A.id, edge.vertices.B.id];
+    this.lastVertexAdded = vertex;
+    //agregar un vértice entre dos vértices conectados crea una arista nueva
+    this.vertices.set(vertex.id, vertex);
+    this.edges.push(edge.addVertex(vertex));
+  }
+
   /**
-   * Try to add a vertex in the path
-   * @param point 
+   * Intenta agregar un vértice en la arista más cercana al punto.
+   * @param point
    * @returns VERTEX_OPERATION
    */
   addVertexInPoint (point:Point) {
     this.lastEdgesEdited = [];
     this.lastVertexAdded = null;
-    const newVertex = new Vertex(point.x, point.y);
-    //for each vertex, check if it's near to the point, if it is, refuse to add the vertex, 
-    //because it's probably a mistake of the user trying to select that vertex
+    //si hay un vértice cerca, probablemente el usuario quería seleccionarlo
     if(this.getNearestVertexToGivenPoint(point)){
       return VERTEX_OPERATION.ANOTHER_VERTEX_TOO_NEAR;
     }
-    //For each edge ask if the vertex could be added between it's two vertices
-    //Until it could be a added or not
-    for (const edge of this.edges) {
-      if(edge.vertexCouldBeAdded(newVertex)){
-        this.lastEdgesEdited = [edge.vertices.A.id, edge.vertices.B.id];//TODO: CHECK HERE
-        this.lastVertexAdded = newVertex;
-        //adding a new vertex between two connected vertex creates a new edge, so..
-        this.vertices.set(newVertex.id, newVertex);
-        const newEdge = edge.addVertex(newVertex);
-        this.edges.push(newEdge);
 
-        return VERTEX_OPERATION.VERTEX_ADDED;
-      }
+    const nearest = this.getNearestEdge(point);
+    if (!nearest) {
+      return VERTEX_OPERATION.POINT_TOO_FAR_OF_PATH;
     }
 
-    return VERTEX_OPERATION.POINT_TOO_FAR_OF_PATH;
-  }
-
-  //adding vertex between other vertexes, giving both  vertexes ids
-  //This would be exclusive for undo/redo, because the user would never 
-  // know the id of the vertexes, so it would be impossible to use this method in other context
-  addVertexBetween(vertex:Vertex, vertexAId: string, vertexBId: string){ //*HISTORY SPECIFIC
-    for(const edge of this.edges){
-      if(edge.vertices.A.id == vertexAId && (edge.vertices.B.id) == vertexBId){
-          this.lastEdgesEdited = [edge.vertices.A.id, edge.vertices.B.id];//TODO: CHECK HERE
-          this.lastVertexAdded = vertex;
-          //adding a new vertex between two connected vertex creates a new edge, so..
-          this.vertices.set(vertex.id, vertex);
-          const newEdge = edge.addVertex(vertex);
-          this.edges.push(newEdge);
-
-          return VERTEX_OPERATION.VERTEX_ADDED;
-      }
-    }
-    //If we reach this line, then something went really wrong
-    //console.log(vertex, vertexAId, vertexBId);
-    // throw new Error("Error adding vertex: the edge with both vertexes was not found");
-    return VERTEX_OPERATION.NO_AB_VERTEXES_FOUND;
+    this.insertVertexInEdge(nearest.edge, new Vertex(point.x, point.y));
+    return VERTEX_OPERATION.VERTEX_ADDED;
   }
 
   /**
-   * find the two edges that shares that vertex
-   * then, delete both edges and create a new edge
-   * with the not-to-delete vertices that was present in both edges
-   * @param vertexToDelete 
+   * Quita las aristas que llegan y salen del vértice y, si tenía vecinos a
+   * ambos lados, los une con una arista nueva. En una ruta abierta los
+   * extremos sólo tienen una arista: se quita y el vecino pasa a ser el extremo.
+   * @param vertexToDelete
    */
-  deleteVertex(vertexToDelete: Vertex){ //*Check this
+  deleteVertex(vertexToDelete: Vertex){
     this.lastVertexDeleted = null;
-    if(this.vertices.size == 2){
+    this.lastEdgesEdited = [];
+    const minVertexes = this.closed ? MIN_VERTEXES_CLOSED : MIN_VERTEXES_OPEN;
+    if(this.vertices.size <= minVertexes){
       return VERTEX_OPERATION.NOT_ENOUGH_VERTEXES;
     }
 
-    let previousVertex: Vertex | null = null;
-    let nextVertex: Vertex | null = null;
-    let firstEdgeFoundIndex = -1;
-
-    for (let index = 0; index < this.edges.length; index++) {
-      const edge = this.edges[index];
-      const otherVertex = edge.ifHaveThisVertexGimmeTheOther(vertexToDelete);
-      if (!otherVertex) { //This edge dont have the vertex searched
-        continue;
-      } else if (edge.vertices.A.equalsTo(vertexToDelete)) { //So vertexB is the next vertex
-        nextVertex = otherVertex;
-      } else {
-        previousVertex = otherVertex;
-      }
-
-      if(firstEdgeFoundIndex === -1){
-        firstEdgeFoundIndex = index;
-      } else if (previousVertex && nextVertex) { //We found both edges that shares the vertex, we can stop searching
-        this.edges.splice(index, 1); //delete the second edge found
-        this.edges.splice(firstEdgeFoundIndex, 1); //delete the first edge found
-        break;
-      }
-    }
-
-    if (!previousVertex || !nextVertex) {
+    const incomingEdge = this.edges.find(edge => edge.vertices.B.equalsTo(vertexToDelete));
+    const outgoingEdge = this.edges.find(edge => edge.vertices.A.equalsTo(vertexToDelete));
+    if ((!incomingEdge && !outgoingEdge) || (this.closed && (!incomingEdge || !outgoingEdge))) {
       return VERTEX_OPERATION.NO_VERTEX_NEAR_GIVEN_POINT;
     }
 
-    this.lastVertexDeleted = vertexToDelete;
+    const previousVertex = incomingEdge?.vertices.A;
+    const nextVertex = outgoingEdge?.vertices.B;
+
+    this.edges = this.edges.filter(edge => edge !== incomingEdge && edge !== outgoingEdge);
     this.vertices.delete(vertexToDelete.id);
-    if(this.endVertexes[0].equalsTo(vertexToDelete)){
-      this.endVertexes[0] = nextVertex;
+    this.lastVertexDeleted = vertexToDelete;
+    this.lastEdgesEdited = [previousVertex?.id, nextVertex?.id];
+
+    if (previousVertex && nextVertex) {
+      this.edges.push(new Edge(previousVertex, nextVertex));
     }
 
-    this.addEdgeWithGivenVertexes(previousVertex, nextVertex);
+    if (this.endVertexes[0]?.equalsTo(vertexToDelete) && nextVertex) {
+      this.endVertexes[0] = nextVertex;
+    }
+    if (this.endVertexes[1]?.equalsTo(vertexToDelete) && previousVertex) {
+      this.endVertexes[1] = previousVertex;
+    }
 
     return VERTEX_OPERATION.VERTEX_DELETED;
   }
-  //todo:CHECK
 
-  //TODO: CHECK
-  deleteVertexBetween(vertexAId: string, vertexBId: string){ //*HISTORY SPECIFIC 
-    let vertexA: Vertex | null = null;
-    let vertexB: Vertex | null = null;
-    let vertexToDelete: Vertex | null = null;
-    
-    for (let index = 0; index < this.edges.length; index++) {
-      const edge = this.edges[index];
-      if(edge.vertices.A.id == vertexAId){
-        vertexA = edge.vertices.A;
-        vertexToDelete = edge.vertices.B;
-        this.edges.splice(index, 1);
-        index--;
-      }else if(edge.vertices.B.id == vertexBId){
-        vertexB = edge.vertices.B;
-        this.edges.splice(index, 1);
-        index--;
-      }
+  /**
+   * Vuelve a poner un vértice borrado (deshacer). Con ambos vecinos parte la
+   * arista que los une; con un solo vecino el vértice vuelve a ser el extremo
+   * de la ruta abierta (inicio si sólo tiene siguiente, fin si sólo anterior).
+   */
+  restoreVertex(vertex: Vertex, prevId?: string, nextId?: string){ //*HISTORY SPECIFIC
+    this.lastEdgesEdited = [prevId, nextId];
+    this.lastVertexAdded = vertex;
 
-      if (vertexA && vertexB) { //We found both edges that shares the vertex, we can stop searching
-        this.vertices.delete(vertexToDelete!.id);
-        this.addEdgeWithGivenVertexes(vertexA, vertexB);
-        
-        //console.log(vertexA ?? vertexAId, vertexB ?? vertexBId, vertexToDelete);
-        return VERTEX_OPERATION.VERTEX_DELETED;
-      }
+    if (prevId && nextId) {
+      const edge = this.edges.find(e => e.vertices.A.id === prevId && e.vertices.B.id === nextId);
+      if (!edge) return VERTEX_OPERATION.NO_AB_VERTEXES_FOUND;
+      this.insertVertexInEdge(edge, vertex);
+      return VERTEX_OPERATION.VERTEX_ADDED;
     }
-    //If we reach this line, then something went really wrong
-    //console.log(vertexA ?? vertexAId, vertexB ?? vertexBId, vertexToDelete);
-    // throw new Error("Error deleting vertex: the edge with both vertexes was not found");
+
+    if (nextId) {
+      const nextVertex = this.vertices.get(nextId);
+      if (!nextVertex) return VERTEX_OPERATION.NO_AB_VERTEXES_FOUND;
+      this.vertices.set(vertex.id, vertex);
+      this.edges.push(new Edge(vertex, nextVertex));
+      if (this.endVertexes[0]?.equalsTo(nextVertex)) this.endVertexes[0] = vertex;
+      return VERTEX_OPERATION.VERTEX_ADDED;
+    }
+
+    if (prevId) {
+      const previousVertex = this.vertices.get(prevId);
+      if (!previousVertex) return VERTEX_OPERATION.NO_AB_VERTEXES_FOUND;
+      this.vertices.set(vertex.id, vertex);
+      this.edges.push(new Edge(previousVertex, vertex));
+      if (this.endVertexes[1]?.equalsTo(previousVertex)) this.endVertexes[1] = vertex;
+      return VERTEX_OPERATION.VERTEX_ADDED;
+    }
+
     return VERTEX_OPERATION.NO_AB_VERTEXES_FOUND;
   }
 
@@ -202,23 +207,17 @@ export default class Path {
     }
   }
 
-
-
-  private addEdgeWithGivenVertexes(vertexA: Vertex, vertexB: Vertex){
-    this.lastEdgesEdited = [vertexA.id, vertexB.id];//TODO: CHECK HERE
-    const newEdge = new Edge(vertexA, vertexB);
-    this.edges.push(newEdge);
-  }
-
   /**
-   * build linked list of vertices, where each vertex has a reference to the next one 
-   * in the edges list, then build the shared value array with that list
+   * Recorre las aristas desde el inicio y devuelve los vértices en orden,
+   * listos para el shared value. En una ruta cerrada se detiene al volver al
+   * inicio; en una abierta, cuando el vértice no tiene siguiente.
    */
   generateLinkedList(){
+    const start = this.endVertexes[0];
+    if (!start || this.vertices.size === 0) return [];
+
     const linkedList: Array<Vertex> = [];
-    let currentVertex = this.endVertexes[0];
-    //until we get to the first vertex again, if it's a closed path, otherwise we will break when no next vertex is found
-    //The problem is when the path is open and the edges are not in order
+    let currentVertex = start;
     do {
       linkedList.push(currentVertex);
       const nextVertex = this.edges.find(edge => edge.vertices.A.equalsTo(currentVertex))?.vertices.B;
@@ -226,23 +225,19 @@ export default class Path {
         break;
       }
       currentVertex = nextVertex;
-    } while (!currentVertex.equalsTo(this.endVertexes[0]));
+    } while (!currentVertex.equalsTo(start) && linkedList.length < this.vertices.size);
 
-    const sharedValueData = linkedList.map(vertex => ({
+    return linkedList.map(vertex => ({
       x: vertex.x,
       y: vertex.y,
       id: vertex.id
     }));
-    return sharedValueData;
   }
 
   clone(): Path {
-    const newPath = new Path();
-    
-    newPath.vertices = new Map();
-    newPath.edges = [];
+    const newPath = new Path([], this.closed);
 
-    this.vertices.forEach((v, id) => {
+    this.vertices.forEach((v) => {
       newPath.vertices.set(v.id, new Vertex(v.x, v.y, v.id));
     });
 
@@ -251,6 +246,8 @@ export default class Path {
       const vB = newPath.vertices.get(edge.vertices.B.id)!;
       newPath.edges.push(new Edge(vA, vB));
     });
+
+    newPath.endVertexes = this.endVertexes.map(v => newPath.vertices.get(v.id)!).filter(Boolean);
 
     return newPath;
   }
@@ -263,7 +260,7 @@ export default class Path {
     console.warn("-------");
   }
 
-  static isPointInsidePolygon (pointsList: PolygonSharedValue, point: Point): boolean {
+  static isPointInsidePolygon (pointsList: Point[], point: Point): boolean {
     let inside = false;
     const { x, y } = point;
 
@@ -278,7 +275,7 @@ export default class Path {
     return inside;
   }
 
-  static isOnePathInsideAnother (outerPath: PolygonSharedValue, innerPath: PolygonSharedValue) {
+  static isOnePathInsideAnother (outerPath: Point[], innerPath: Point[]) {
     for (const vertex of innerPath) {
       if (!Path.isPointInsidePolygon(outerPath, vertex)) return false;
     }
