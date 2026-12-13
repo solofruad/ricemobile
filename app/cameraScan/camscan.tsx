@@ -1,16 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
-import { StyleSheet, Text, View, Dimensions, Platform } from 'react-native';
+import { StyleSheet, Text, View, Dimensions, Platform, Pressable, GestureResponderEvent } from 'react-native';
 import { Camera, CameraController, useCameraDevice, useCameraPermission, usePhotoOutput } from 'react-native-vision-camera';
 
 import { writeAsync } from '@lodev09/react-native-exify';
 
 import { ObjectDetection, ObjectDetectionResult } from '@/src/ObjectDetection';
+import { pickImageForDetection } from '@/src/GalleryImage';
+import { showToast } from '@/utils/toast';
 import { CameraFocusInfo } from '@/src/CameraFocusInfo';
-import { IconButton, MD3Colors } from "react-native-paper";
+import { Button, Icon, IconButton, MD3Colors } from "react-native-paper";
 import { SafeAreaProvider,  useSafeAreaInsets } from 'react-native-safe-area-context';
 import CameraPermisionUI from './camUtilities/CameraPermisionUI';
 import ScanControledCanvas from './ScanControledCanvas';
 import TopToolbar from './camUtilities/TopToolbar';
+import { FocusAfState } from './camUtilities/FocusSlider';
 import { filterDetectionsByConfidence } from '@/app/monitoring/samplingUtils';
 import HowItWorksButton from '@/components/ui/how-it-works-button';
 import { useModuleTour } from '@/hooks/useModuleTour';
@@ -18,6 +21,7 @@ import { TOUR_IDS } from '@/constants/tours/tourIds';
 import { buildDeteccionTourSteps } from '@/constants/tours/deteccion';
 
 const MIN_FOCUS_DISTANCE = 15;
+const FOCUS_MARKER_SIZE = 64;
 
 type CamScanProps = {
   onResult?: (result: { photo_dir: string; detection: ObjectDetectionResult[] }) => void;
@@ -35,6 +39,13 @@ export default function CamScan({ onResult, onClose, showTourButton = true }: Ca
   const [photoUri, setPhotoUri] = useState('');
   const [isDetecting, setIsDetecting] = useState(false);
   const [isTakingPhoto, setIsTakingPhoto] = useState(false);
+  // Cámara apagada mientras se usa la galería: el selector manda la app a segundo plano y,
+  // si la cámara se reabre al volver justo cuando llega el resultado, vision-camera da un error fatal.
+  const [isUsingGallery, setIsUsingGallery] = useState(false);
+  // Anchos naturales de "Galería" y "Enfocar": ambos toman el del más largo.
+  const [galleryButtonWidth, setGalleryButtonWidth] = useState(0);
+  const [focusButtonWidth, setFocusButtonWidth] = useState(0);
+  const sideButtonsMinWidth = Math.max(galleryButtonWidth, focusButtonWidth) || undefined;
 
   const { hasPermission, requestPermission: askPermission } = useCameraPermission();
   
@@ -45,12 +56,74 @@ export default function CamScan({ onResult, onClose, showTourButton = true }: Ca
   const camera = useRef<CameraRef>(null);
   const shutterRef = useRef<View>(null);
   const focusButtonRef = useRef<View>(null);
+  const galleryRef = useRef<View>(null);
+  // Último foco manual enviado a la cámara (ya convertido por plataforma). Al pausarse la
+  // cámara para mostrar el resultado, la sesión se cierra y el foco se pierde: se reaplica en onStarted.
+  const lastFocusRef = useRef<number | null>(null);
   const { startModuleTour } = useModuleTour();
+
+  const applyFocus = (value: number) => {
+    lastFocusRef.current = value;
+    (camera.current?.controller as CameraController | undefined)?.setFocusLocked?.(value)
+      .catch((e: any) => console.log("Focus lock error:", e));
+  };
+
+  // Modo "tocar para enfocar y bloquear": tocar la vista previa autoenfoca en ese punto;
+  // el candado del panel bloquea la distancia que encontro el autoenfoque.
+  const [afState, setAfState] = useState<FocusAfState>('manual');
+  const [sliderValue, setSliderValue] = useState<number | undefined>(undefined);
+  const [focusMarker, setFocusMarker] = useState<{ x: number; y: number; id: number } | null>(null);
+
+  useEffect(() => {
+    if (!focusMarker) return;
+    const t = setTimeout(() => setFocusMarker(null), 900);
+    return () => clearTimeout(t);
+  }, [focusMarker]);
+
+  // lensPosition -> valor del slider (dioptrias). Android (parche): ya son dioptrias.
+  // iOS: inversa de la conversion de setFocusDepth (0 cerca .. 1 lejos).
+  const lensToSlider = (lp: number) =>
+    Platform.OS === 'ios' ? (1 - lp) * minFocusDistance : lp;
+
+  const onPreviewTap = (e: GestureResponderEvent) => {
+    const { locationX: x, locationY: y } = e.nativeEvent;
+    setFocusMarker({ x, y, id: Date.now() });
+    lastFocusRef.current = null;
+    setAfState('auto');
+    camera.current?.focusTo({ x, y }, { modes: ['AF'], autoResetAfter: null })
+      .catch((err: any) => console.log("Tap focus error:", err));
+  };
+
+  const onLockPress = async () => {
+    const controller = camera.current?.controller as CameraController | undefined;
+    if (!controller) return;
+    try {
+      if (afState === 'auto') {
+        await controller.lockCurrentFocus();
+        const lp = controller.lensPosition;
+        lastFocusRef.current = lp;
+        const v = lensToSlider(lp);
+        // Si el AF enfocó más cerca que el máximo del slider, se amplía el rango para que
+        // el slider muestre la distancia real en vez de quedarse en el borde.
+        if (v > minFocusDistance) setMinFocusDistance(v);
+        setSliderValue(v);
+        setAfState('locked');
+      } else if (afState === 'locked') {
+        await controller.resetFocus();
+        lastFocusRef.current = null;
+        setAfState('auto');
+      }
+    } catch (err) {
+      console.log("Focus lock error:", err);
+      showToast("No se pudo bloquear el enfoque");
+    }
+  };
 
   const handleStartTour = () => {
     startModuleTour(TOUR_IDS.DETECCION, () =>
       buildDeteccionTourSteps({
         shutterRef,
+        galleryRef,
         focusRef: focusButtonRef,
         windowSize: Dimensions.get('window'),
       }),
@@ -79,7 +152,7 @@ export default function CamScan({ onResult, onClose, showTourButton = true }: Ca
     CameraFocusInfo.getMinFocusDistance().then((diopters: number | null) => {
       if (typeof diopters === "number" && diopters > 0) {
         //Por 1.3 para intentar forzar un poco más el enfoque, ya que la cámara puede estar descalibrada.
-        setMinFocusDistance(diopters*1.3); 
+        setMinFocusDistance(diopters*1.3);
       }
     });
   }, []);
@@ -93,8 +166,34 @@ export default function CamScan({ onResult, onClose, showTourButton = true }: Ca
         setDetection(filtered);
         setPhotoUri(uri);
         setIsDetecting(false);
+        setIsUsingGallery(false);
+      })
+      .catch((e: unknown) => {
+        console.error("Error al detectar:", e);
+        setIsDetecting(false);
+        setIsUsingGallery(false);
+        showToast("No se pudo analizar la imagen");
       });
   }
+
+  const pickFromGallery = async () => {
+    if (isTakingPhoto || isDetecting || isUsingGallery) return;
+    setIsUsingGallery(true);
+    try {
+      const uri = await pickImageForDetection();
+      if (!uri) {
+        setIsUsingGallery(false);
+        return;
+      }
+      setIsDetecting(true);
+      detectAndSetPhotoRoute(uri);
+    } catch (e) {
+      console.error("Error al cargar la imagen de la galería:", e);
+      setIsDetecting(false);
+      setIsUsingGallery(false);
+      showToast("No se pudo cargar la imagen");
+    }
+  };
 
   const takePicture = async () => {
     if (!camera.current) return;
@@ -167,11 +266,26 @@ export default function CamScan({ onResult, onClose, showTourButton = true }: Ca
                   ref={camera}
                   style={styles.camera}
                   device={device}
-                  isActive={!(detection && photoUri) && hasPermission}
+                  isActive={!(detection && photoUri) && hasPermission && !isUsingGallery}
                   resizeMode='contain'
                   outputs={[photoOutput]}
                   orientationSource='interface'
+                  onStarted={() => {
+                    if (lastFocusRef.current !== null) applyFocus(lastFocusRef.current);
+                  }}
                 />
+
+                {showFocusControl && (
+                  <Pressable style={styles.camera} onPress={onPreviewTap}
+                    accessibilityLabel="Tocar para enfocar">
+                    {focusMarker && (
+                      <View key={focusMarker.id} pointerEvents="none" style={[styles.focusMarker, {
+                        left: focusMarker.x - FOCUS_MARKER_SIZE / 2,
+                        top: focusMarker.y - FOCUS_MARKER_SIZE / 2,
+                      }]} />
+                    )}
+                  </Pressable>
+                )}
 
             <View style={styles.buttonContainer}>
               <View ref={shutterRef} collapsable={false} style={styles.shutterRefWrapper}>
@@ -192,24 +306,47 @@ export default function CamScan({ onResult, onClose, showTourButton = true }: Ca
               </View>
             </View>
 
+            {/* Mismo estilo y posición (en espejo) que el botón "Enfocar" de TopToolbar */}
+            <View ref={galleryRef} collapsable={false} style={styles.galleryButtonWrapper}
+              onLayout={e => setGalleryButtonWidth(e.nativeEvent.layout.width)}>
+              <Button
+                icon={() => <Icon source="image-multiple" size={28} color="rgb(87, 87, 87)" />}
+                mode="contained"
+                labelStyle={{ fontSize: 16 }}
+                textColor="rgb(87, 87, 87)"
+                buttonColor="rgb(255, 255, 255)"
+                onPress={pickFromGallery}
+                disabled={isTakingPhoto || isDetecting || isUsingGallery}
+                accessibilityLabel="Cargar foto desde la galería"
+                style={[styles.galleryButton, { minWidth: sideButtonsMinWidth }]}>
+                Galería
+              </Button>
+            </View>
+
             <TopToolbar
               focusButtonRef={focusButtonRef}
+              buttonMinWidth={sideButtonsMinWidth}
+              onButtonLayout={setFocusButtonWidth}
               onShow={() => { 
                 setShowFocusControl(true);
                 (camera.current?.controller as CameraController).setZoom(2); 
               }}
               onHide={() => { 
                 setShowFocusControl(false);
-                (camera.current?.controller as CameraController).setZoom(1); 
+                (camera.current?.controller as CameraController).setZoom(1);
               }}
-              minFocusDistance={minFocusDistance} 
+              minFocusDistance={minFocusDistance}
               setFocusDepth={(n) => {
                 // Android (parche): dioptrias. iOS: lensPosition 0 (cerca) .. 1 (lejos).
                 const value = Platform.OS === 'ios'
                   ? Math.min(Math.max(1 - n / minFocusDistance, 0), 1)
                   : n;
-                (camera.current?.controller as CameraController).setFocusLocked?.(value).catch((e:any) => console.log("Focus lock error:", e));
+                setAfState('manual');
+                applyFocus(value);
               }}
+              focusValue={sliderValue}
+              afState={afState}
+              onLockPress={onLockPress}
             />
           </View>
 
@@ -245,7 +382,13 @@ const styles = StyleSheet.create({
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: 'black' },
   stageLayer: { ...StyleSheet.absoluteFillObject, justifyContent: 'center', alignItems: 'center' },
   camera: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
-  buttonContainer: { position: "absolute", bottom: 10, width: "100%", flexDirection: "row" },
+  buttonContainer: { position: "absolute", bottom: 10, width: "100%", flexDirection: "row", alignItems: "center" },
   shutterRefWrapper: { flex: 1, alignItems: "center", justifyContent: "center" },
+  galleryButtonWrapper: { position: "absolute", left: 16, bottom: 30 },
+  galleryButton: { borderRadius: 45, alignItems: "center", borderWidth: 3, borderColor: "#6a6a6a90" },
+  focusMarker: {
+    position: 'absolute', width: FOCUS_MARKER_SIZE, height: FOCUS_MARKER_SIZE,
+    borderRadius: FOCUS_MARKER_SIZE / 2, borderWidth: 2, borderColor: '#ffd54f',
+  },
   overlayText: { color: MD3Colors.neutral30, fontSize: 24, fontWeight: 'bold' }
 });

@@ -11,15 +11,27 @@ type SliderProps = {
   onChange:(value:number)=>void
   valueAt?:(t:number)=>number
   valueLabel?:(value:number)=>string
+  /** Valor fijado desde fuera (p. ej. el foco bloqueado). Mueve el thumb sin llamar a onChange. */
+  value?:number
+  /** Inversa de valueAt: valor -> t (0..1). */
+  tAt?:(value:number)=>number
 }
 export default function Slider(props:SliderProps){
   const [yTouchStart,setYTouchStart] = useState<number|null>(null)
-  const [yTouchEnd,setYTouchEnd] = useState<number>(0) 
-  const [y,setY] = useState(0) 
+  const [yTouchEnd,setYTouchEnd] = useState<number>(0)
+  const [y,setY] = useState(0)
   const [labelWidth,setLabelWidth] = useState(0)
 
   const interval = props.max-props.min;
   const delta = props.height/props.steps;
+
+  useEffect(()=>{
+    if(props.value == null) return;
+    const t = props.tAt ? props.tAt(props.value) : (props.value-props.min)/interval;
+    const newY = Math.min(Math.max(t,0),1)*props.height;
+    setY(newY);
+    setYTouchEnd(newY);
+  },[props.value])
 
   useEffect(()=>{
     //*Cuando se haga efectivo el cambio a null de yTouchStart (se suelta el trigger)

@@ -1,5 +1,5 @@
 import { Animated, View } from "react-native"
-import FocusSlider from "./FocusSlider"
+import FocusSlider, { FocusAfState } from "./FocusSlider"
 import { useRef, useState } from "react"
 import { Button, Icon } from "react-native-paper"
 
@@ -9,6 +9,14 @@ type TopToolbarProps = {
   onShow?: ()=>void,
   onHide?: ()=>void
   focusButtonRef?: React.RefObject<any>
+  /** Ancho mínimo del botón "Enfocar" (para igualarlo con otros botones de la barra). */
+  buttonMinWidth?: number
+  /** Informa el ancho natural del botón "Enfocar". */
+  onButtonLayout?: (width: number) => void
+  /** Distancia (dioptrías) a mostrar en el slider cuando se bloquea el autoenfoque. */
+  focusValue?: number
+  afState: FocusAfState
+  onLockPress: ()=>void
 }
 
 export default function TopToolbar(props: TopToolbarProps){
@@ -40,9 +48,13 @@ export default function TopToolbar(props: TopToolbarProps){
         <FocusSlider 
           setFocusDepth={props.setFocusDepth} 
           height={290} 
-          minFocusDistance={props.minFocusDistance}/>
+          minFocusDistance={props.minFocusDistance}
+          value={props.focusValue}
+          afState={props.afState}
+          onLockPress={props.onLockPress}/>
       </Animated.View>
-    <View ref={props.focusButtonRef} collapsable={false} style={{position:"absolute",right:16,bottom:30}}>
+    <View ref={props.focusButtonRef} collapsable={false} style={{position:"absolute",right:16,bottom:30}}
+      onLayout={e => props.onButtonLayout?.(e.nativeEvent.layout.width)}>
       <Button 
         icon={()=><Icon source="ruler" size={28} color={showing ? "rgb(240, 240, 240)" : "rgb(87, 87, 87)"}/>}
         mode="contained"
@@ -55,6 +67,7 @@ export default function TopToolbar(props: TopToolbarProps){
                         alignItems: 'center',
                         borderWidth: 3, // Border thickness
                         borderColor: '#6a6a6a90', // Border color
+                        minWidth: props.buttonMinWidth,
                  }}>
         Enfocar
       </Button>

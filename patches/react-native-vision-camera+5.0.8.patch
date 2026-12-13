@@ -1,54 +1,48 @@
-diff --git a/node_modules/react-native-vision-camera/android/src/main/java/com/margelo/nitro/camera/hybrids/HybridCameraController.kt b/node_modules/react-native-vision-camera/android/src/main/java/com/margelo/nitro/camera/hybrids/HybridCameraController.kt
-index 55bfe79..3408378 100644
---- a/node_modules/react-native-vision-camera/android/src/main/java/com/margelo/nitro/camera/hybrids/HybridCameraController.kt
-+++ b/node_modules/react-native-vision-camera/android/src/main/java/com/margelo/nitro/camera/hybrids/HybridCameraController.kt
-@@ -33,6 +33,14 @@ import com.margelo.nitro.core.resolved
- import java.util.concurrent.Future
- import java.util.concurrent.TimeUnit
+diff --git a/node_modules/react-native-vision-camera/android/src/main/java/com/margelo/nitro/camera/VisionCameraPackage.kt b/node_modules/react-native-vision-camera/android/src/main/java/com/margelo/nitro/camera/VisionCameraPackage.kt
+index 072d243..845bef0 100644
+--- a/node_modules/react-native-vision-camera/android/src/main/java/com/margelo/nitro/camera/VisionCameraPackage.kt
++++ b/node_modules/react-native-vision-camera/android/src/main/java/com/margelo/nitro/camera/VisionCameraPackage.kt
+@@ -3,8 +3,10 @@ package com.margelo.nitro.camera
+ import com.facebook.react.BaseReactPackage
+ import com.facebook.react.bridge.NativeModule
+ import com.facebook.react.bridge.ReactApplicationContext
++import com.facebook.react.module.model.ReactModuleInfo
+ import com.facebook.react.module.model.ReactModuleInfoProvider
+ import com.facebook.react.uimanager.ViewManager
++import com.margelo.nitro.camera.hybrids.CameraFocusInfoModule
+ import com.margelo.nitro.camera.views.HybridFrameRendererViewManager
+ import com.margelo.nitro.camera.views.HybridPreviewViewManager
  
-+import android.hardware.camera2.CameraMetadata
-+import android.hardware.camera2.CaptureRequest
-+import androidx.camera.camera2.interop.Camera2CameraControl
-+import androidx.camera.camera2.interop.CaptureRequestOptions
-+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
-+import androidx.camera.core.CameraControl
-+
-+
- class HybridCameraController(
-   val camera: Camera,
- ) : HybridCameraControllerSpec() {
-@@ -282,10 +290,24 @@ class HybridCameraController(
-     get() = 0.0
+@@ -12,9 +14,24 @@ class VisionCameraPackage : BaseReactPackage() {
+   override fun getModule(
+     name: String,
+     reactContext: ReactApplicationContext,
+-  ): NativeModule? = null
++  ): NativeModule? = when (name) {
++    CameraFocusInfoModule.NAME -> CameraFocusInfoModule(reactContext)
++    else -> null
++  }
  
-   override fun setFocusLocked(lensPosition: Double): Promise<Unit> {
--    throw Error(
--      "Setting Focus Lens Position is not yet supported on Android! " +
--        "You can use AF focus (`focusTo(..., ['AF'])`) instead.",
--    )
-+    //val camera = camera ?: throw CameraNotReadyError()
-+    try {
-+      Camera2CameraControl.from(camera.cameraControl).let {
-+        CaptureRequestOptions.Builder().apply {
-+          val distance = lensPosition.toFloat()
-+          setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, distance)
-+          setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
-+        }.let { builder ->
-+          it.addCaptureRequestOptions(builder.build())
-+        }
-+      }
-+    } catch (e: CameraControl.OperationCanceledException) {
-+      throw Error(
-+        "Impossible to do manual focus while the camera is already doing a different AF operation! " +
-+          "Try waiting for the current AF operation to finish before setting a manual lens position.",
+-  override fun getReactModuleInfoProvider(): ReactModuleInfoProvider = ReactModuleInfoProvider { HashMap() }
++  override fun getReactModuleInfoProvider(): ReactModuleInfoProvider =
++    ReactModuleInfoProvider {
++      mapOf(
++        CameraFocusInfoModule.NAME to ReactModuleInfo(
++          CameraFocusInfoModule.NAME,
++          CameraFocusInfoModule::class.java.name,
++          false, // canOverrideExistingModule
++          false, // needsEagerInit
++          false, // isCxxModule
++          false, // isTurboModule
++        ),
 +      )
 +    }
-+    return Promise.resolved()
-   }
  
-   override fun lockCurrentFocus(): Promise<Unit> {
+   override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<in Nothing, in Nothing>> {
+     return listOf(HybridPreviewViewManager(), HybridFrameRendererViewManager())
 diff --git a/node_modules/react-native-vision-camera/android/src/main/java/com/margelo/nitro/camera/hybrids/CameraFocusInfoModule.kt b/node_modules/react-native-vision-camera/android/src/main/java/com/margelo/nitro/camera/hybrids/CameraFocusInfoModule.kt
 new file mode 100644
-index 0000000..af7bb06c36e369df428fb1e8daaf9e8d51e2919c
+index 0000000..af7bb06
 --- /dev/null
 +++ b/node_modules/react-native-vision-camera/android/src/main/java/com/margelo/nitro/camera/hybrids/CameraFocusInfoModule.kt
 @@ -0,0 +1,40 @@
@@ -92,42 +86,169 @@ index 0000000..af7bb06c36e369df428fb1e8daaf9e8d51e2919c
 +    }
 +  }
 +}
-diff --git a/node_modules/react-native-vision-camera/android/src/main/java/com/margelo/nitro/camera/VisionCameraPackage.kt b/node_modules/react-native-vision-camera/android/src/main/java/com/margelo/nitro/camera/VisionCameraPackage.kt
-index 072d24376df00e7923ae131a8a38b40e3c01c91f..845bef06e2e56db25612f07d9c42cc227715f297 100644
---- a/node_modules/react-native-vision-camera/android/src/main/java/com/margelo/nitro/camera/VisionCameraPackage.kt
-+++ b/node_modules/react-native-vision-camera/android/src/main/java/com/margelo/nitro/camera/VisionCameraPackage.kt
-@@ -3,7 +3,9 @@
- import com.facebook.react.BaseReactPackage
- import com.facebook.react.bridge.NativeModule
- import com.facebook.react.bridge.ReactApplicationContext
-+import com.facebook.react.module.model.ReactModuleInfo
- import com.facebook.react.module.model.ReactModuleInfoProvider
- import com.facebook.react.uimanager.ViewManager
-+import com.margelo.nitro.camera.hybrids.CameraFocusInfoModule
- import com.margelo.nitro.camera.views.HybridFrameRendererViewManager
- import com.margelo.nitro.camera.views.HybridPreviewViewManager
-@@ -11,7 +13,22 @@
- class VisionCameraPackage : BaseReactPackage() {
-   override fun getModule(
-     name: String,
-     reactContext: ReactApplicationContext,
--  ): NativeModule? = null
-+  ): NativeModule? = when (name) {
-+    CameraFocusInfoModule.NAME -> CameraFocusInfoModule(reactContext)
-+    else -> null
-+  }
+\ No newline at end of file
+diff --git a/node_modules/react-native-vision-camera/android/src/main/java/com/margelo/nitro/camera/hybrids/FocusDistanceTracker.kt b/node_modules/react-native-vision-camera/android/src/main/java/com/margelo/nitro/camera/hybrids/FocusDistanceTracker.kt
+new file mode 100644
+index 0000000..dd1909e
+--- /dev/null
++++ b/node_modules/react-native-vision-camera/android/src/main/java/com/margelo/nitro/camera/hybrids/FocusDistanceTracker.kt
+@@ -0,0 +1,28 @@
++package com.margelo.nitro.camera.hybrids
++
++import android.hardware.camera2.CameraCaptureSession
++import android.hardware.camera2.CaptureRequest
++import android.hardware.camera2.CaptureResult
++import android.hardware.camera2.TotalCaptureResult
++
++/**
++ * Guarda la ultima distancia de enfoque (dioptrias) reportada por la camara.
++ * CameraX no expone la posicion del lente; se lee de los resultados de captura
++ * del Preview para poder bloquear el foco que encontro el autoenfoque.
++ */
++object FocusDistanceTracker {
++  @Volatile
++  var lastFocusDistance: Float? = null
++    private set
++
++  val callback =
++    object : CameraCaptureSession.CaptureCallback() {
++      override fun onCaptureCompleted(
++        session: CameraCaptureSession,
++        request: CaptureRequest,
++        result: TotalCaptureResult,
++      ) {
++        result.get(CaptureResult.LENS_FOCUS_DISTANCE)?.let { lastFocusDistance = it }
++      }
++    }
++}
+diff --git a/node_modules/react-native-vision-camera/android/src/main/java/com/margelo/nitro/camera/hybrids/HybridCameraController.kt b/node_modules/react-native-vision-camera/android/src/main/java/com/margelo/nitro/camera/hybrids/HybridCameraController.kt
+index 55bfe79..2a1b41f 100644
+--- a/node_modules/react-native-vision-camera/android/src/main/java/com/margelo/nitro/camera/hybrids/HybridCameraController.kt
++++ b/node_modules/react-native-vision-camera/android/src/main/java/com/margelo/nitro/camera/hybrids/HybridCameraController.kt
+@@ -33,6 +33,14 @@ import com.margelo.nitro.core.resolved
+ import java.util.concurrent.Future
+ import java.util.concurrent.TimeUnit
  
--  override fun getReactModuleInfoProvider(): ReactModuleInfoProvider = ReactModuleInfoProvider { HashMap() }
-+  override fun getReactModuleInfoProvider(): ReactModuleInfoProvider =
-+    ReactModuleInfoProvider {
-+      mapOf(
-+        CameraFocusInfoModule.NAME to ReactModuleInfo(
-+          CameraFocusInfoModule.NAME,
-+          CameraFocusInfoModule::class.java.name,
-+          false, // canOverrideExistingModule
-+          false, // needsEagerInit
-+          false, // isCxxModule
-+          false, // isTurboModule
-+        ),
++import android.hardware.camera2.CameraMetadata
++import android.hardware.camera2.CaptureRequest
++import androidx.camera.camera2.interop.Camera2CameraControl
++import androidx.camera.camera2.interop.CaptureRequestOptions
++import androidx.camera.camera2.interop.ExperimentalCamera2Interop
++import androidx.camera.core.CameraControl
++
++
+ class HybridCameraController(
+   val camera: Camera,
+ ) : HybridCameraControllerSpec() {
+@@ -144,6 +152,8 @@ class HybridCameraController(
+         point as? HybridMeteringPoint
+           ?: throw Error("Point is not of type `HybridMeteringPoint`!")
+       val meteringPoint = point.meteringPoint
++      // Con AF_MODE_OFF (foco manual) el autoenfoque del toque no tendria efecto.
++      setAfMode(CameraMetadata.CONTROL_AF_MODE_AUTO)
+       val meteringMode = (options.modes ?: getAllSupportedMeteringModes(meteringPoint)).toMeteringMode()
+       val autoResetAfter = options.autoResetAfter ?: Variant_NullType_Double.create(5.0)
+ 
+@@ -172,8 +182,23 @@ class HybridCameraController(
+       }.toTypedArray()
+   }
+ 
++  /**
++   * Sale del foco manual de setFocusLocked (AF_MODE_OFF). Con el backend camera-pipe,
++   * clearCaptureRequestOptions() no quita AF_MODE_OFF de la peticion en curso, asi que
++   * se reemplaza explicitamente por el modo AF indicado.
++   */
++  private suspend fun setAfMode(afMode: Int) {
++    Camera2CameraControl.from(camera.cameraControl)
++      .setCaptureRequestOptions(
++        CaptureRequestOptions.Builder()
++          .setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, afMode)
++          .build(),
++      ).await()
++  }
++
+   override fun resetFocus(): Promise<Unit> {
+     return Promise.async {
++      setAfMode(CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+       camera.cameraControl
+         .cancelFocusAndMetering()
+         .await()
+@@ -278,21 +303,36 @@ class HybridCameraController(
+   }
+ 
+   // TODO: Once CameraX implements locking Focus to a custom lens position, implement this:
++  // Android (parche): distancia de enfoque actual en dioptrias, leida de los resultados de captura.
+   override val lensPosition: Double
+-    get() = 0.0
++    get() = FocusDistanceTracker.lastFocusDistance?.toDouble() ?: 0.0
+ 
+   override fun setFocusLocked(lensPosition: Double): Promise<Unit> {
+-    throw Error(
+-      "Setting Focus Lens Position is not yet supported on Android! " +
+-        "You can use AF focus (`focusTo(..., ['AF'])`) instead.",
+-    )
++    //val camera = camera ?: throw CameraNotReadyError()
++    try {
++      Camera2CameraControl.from(camera.cameraControl).let {
++        CaptureRequestOptions.Builder().apply {
++          val distance = lensPosition.toFloat()
++          setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, distance)
++          setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
++        }.let { builder ->
++          it.addCaptureRequestOptions(builder.build())
++        }
++      }
++    } catch (e: CameraControl.OperationCanceledException) {
++      throw Error(
++        "Impossible to do manual focus while the camera is already doing a different AF operation! " +
++          "Try waiting for the current AF operation to finish before setting a manual lens position.",
 +      )
 +    }
++    return Promise.resolved()
+   }
+ 
+   override fun lockCurrentFocus(): Promise<Unit> {
+-    throw Error(
+-      "Setting Focus Lens Position is not yet supported on Android! " +
+-        "You can use AF focus (`focusTo(..., ['AF'])`) instead.",
+-    )
++    val distance =
++      FocusDistanceTracker.lastFocusDistance
++        ?: throw Error("La camara aun no ha reportado una distancia de enfoque.")
++    return setFocusLocked(distance.toDouble())
+   }
+ 
+   // TODO: Once CameraX implements locking Exposure to custom duration/ISO, implement this:
+diff --git a/node_modules/react-native-vision-camera/android/src/main/java/com/margelo/nitro/camera/hybrids/outputs/HybridPreviewOutput.kt b/node_modules/react-native-vision-camera/android/src/main/java/com/margelo/nitro/camera/hybrids/outputs/HybridPreviewOutput.kt
+index 0417e0b..2f25d2f 100644
+--- a/node_modules/react-native-vision-camera/android/src/main/java/com/margelo/nitro/camera/hybrids/outputs/HybridPreviewOutput.kt
++++ b/node_modules/react-native-vision-camera/android/src/main/java/com/margelo/nitro/camera/hybrids/outputs/HybridPreviewOutput.kt
+@@ -2,6 +2,9 @@ package com.margelo.nitro.camera.hybrids.outputs
+ 
+ import android.util.Log
+ import androidx.annotation.OptIn
++import androidx.camera.camera2.interop.Camera2Interop
++import androidx.camera.camera2.interop.ExperimentalCamera2Interop
++import com.margelo.nitro.camera.hybrids.FocusDistanceTracker
+ import androidx.camera.core.ExperimentalMirrorMode
+ import androidx.camera.core.Preview
+ import com.margelo.nitro.camera.CameraOrientation
+@@ -41,7 +44,7 @@ class HybridPreviewOutput :
+     }
+   }
+ 
+-  @OptIn(ExperimentalMirrorMode::class)
++  @OptIn(ExperimentalMirrorMode::class, ExperimentalCamera2Interop::class)
+   override fun createUseCase(
+     mirrorMode: MirrorMode,
+     config: NativeCameraOutput.Config,
+@@ -53,6 +56,9 @@ class HybridPreviewOutput :
+           // isMirrored={...}
+           setMirrorMode(mirrorMode.toMirrorMode())
+ 
++          // Lee la distancia de enfoque real para lockCurrentFocus()/lensPosition.
++          Camera2Interop.Extender(this).setSessionCaptureCallback(FocusDistanceTracker.callback)
++
+           // stabilizationMode={...}
+           when (config.previewStabilizationMode) {
+             TargetStabilizationMode.OFF -> {

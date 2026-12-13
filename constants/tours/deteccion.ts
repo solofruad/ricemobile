@@ -2,6 +2,7 @@ import type { TourStep } from '@wrack/react-native-tour-guide';
 
 export type ReferenciasTourDeteccion = {
   shutterRef?: React.RefObject<any>;
+  galleryRef?: React.RefObject<any>;
   focusRef?: React.RefObject<any>;
   /** Dimensiones de la ventana: { width, height }. Si se provee, se agrega el paso introductorio. */
   windowSize?: { width: number; height: number };
@@ -17,7 +18,7 @@ export function buildDeteccionTourSteps(refs: ReferenciasTourDeteccion): TourSte
       targetRegion: { x: 20, y: height * 0.3, width: width - 40, height: height * 0.35 },
       title: 'Foto puntual de tu cultivo',
       description:
-        'Toma una foto suelta de 1 hoja o mata para saber si está enferma. Es una revisión rápida, distinta del Monitoreo que recorre todo el lote parada por parada.',
+        'Toma una foto suelta de 1 hoja o mata, o usa una que ya tengas en tu galería, para saber si está enferma. Es una revisión rápida, distinta del Monitoreo que recorre todo el lote parada por parada.',
       tooltipPosition: 'top',
       spotlightBorderRadius: 18,
     });
@@ -31,6 +32,16 @@ export function buildDeteccionTourSteps(refs: ReferenciasTourDeteccion): TourSte
       'Es el botón blanco grande de abajo. Tócalo 1 vez y espera sin salir ni tocar la pantalla: verás Tomando y luego Analizando hasta salir el resultado.',
     tooltipPosition: 'top',
     spotlightBorderRadius: 45,
+  });
+
+  steps.push({
+    id: 'deteccion-galeria',
+    targetRef: refs.galleryRef,
+    title: 'Usar una foto guardada',
+    description:
+      'El botón de la izquierda abre la galería de tu celular. Elige 1 foto de una hoja o mata y se analiza igual que una tomada ahora. Tu foto original no se borra.',
+    tooltipPosition: 'top',
+    spotlightBorderRadius: 30,
   });
 
   steps.push({
