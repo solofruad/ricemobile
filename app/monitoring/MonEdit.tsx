@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { showToast } from "@/utils/toast";
-import { Dimensions, LayoutChangeEvent, Text, Vibration, View } from "react-native";
+import { Alert, Dimensions, LayoutChangeEvent, Text, Vibration, View } from "react-native";
 import { MD2Colors, MD3Colors } from "react-native-paper";
 import { useSharedValue } from "react-native-reanimated";
 import { Modal } from "react-native-reanimated-modal";
@@ -14,6 +14,7 @@ import Path, { VERTEX_OPERATION } from "./path/Path";
 import Vertex from "./path/Vertex";
 import MonitorDrawingsTable, { MonitorDrawingRecord } from "@/database/tables/MonitorDrawingsTable";
 import MonitoringsTable from "@/database/tables/MonitoringsTable";
+import FarmFormTable from "@/database/tables/FarmFormTable";
 import AppButton from "@/components/ui/app-button";
 import HowItWorksButton from "@/components/ui/how-it-works-button";
 import { useModuleTour } from "@/hooks/useModuleTour";
@@ -22,7 +23,7 @@ import { buildMonEditTourSteps } from "@/constants/tours/monEdit";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { toReference, toScreen } from "./drawingUtilities/coordinates";
 import GpsTracer from "./GpsTracer";
-import { defaultSamplingPathInside, fitWithRotation, MeterPoint } from "./gps/geo";
+import { defaultSamplingPathInside, fitWithRotation, MeterPoint, polygonAreaSquareMeters, samplingPointsForHectares } from "./gps/geo";
 import { GPS_FIT_HANDLE_MARGIN_PX, GPS_FIT_MIN_SPAN_M, GPS_FIT_ROTATION_TOLERANCE } from "@/constants/config";
 
 export type MonitorDrawingData = {
@@ -44,13 +45,13 @@ const polygonBasePoints = [
   { x: 50, y: 500 },
 ];
 
-const samplingPathBasePoints = [
-  { x: 280, y: 250 },
-  { x: 110, y: 290 },
-  { x: 280, y: 350 },
-  { x: 110, y: 410 },
-  { x: 280, y: 450 },
-];
+// Recorrido por defecto dentro del polígono base: zigzag con los puntos que
+// correspondan a las hectáreas de la finca (sin hectáreas, la W de 5 puntos).
+const samplingPathBasePoints = (hectares: number | null = null) =>
+  defaultSamplingPathInside(polygonBasePoints, samplingPointsForHectares(hectares));
+
+const formatHectares = (ha: number) =>
+  ha.toLocaleString("es-CO", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 enum MONITOR_MODE {
   EDIT,
@@ -102,8 +103,11 @@ export default function MonEdit(props: MonEditProps) {
   
   // Lo guardado está en unidades de referencia: se pasa a píxeles de esta pantalla.
   const polygon = useRef(new Path(toScreen(props.drawingData?.polygon || polygonBasePoints)));
-  const samplingPath = useRef(new Path(toScreen(props.drawingData?.samplingPath || samplingPathBasePoints), false));
+  const samplingPath = useRef(new Path(toScreen(props.drawingData?.samplingPath || samplingPathBasePoints()), false));
   const history = useRef(new History());
+  // Hectáreas de la finca (para el número de puntos al dibujar a mano) y si ya se usó el trazado GPS.
+  const farmHectaresRef = useRef<number | null>(null);
+  const gpsTracedRef = useRef(false);
 
   const polygonSharedData = useSharedValue<PolygonSharedValue>([]);
   const samplingPathSharedData = useSharedValue<PolygonSharedValue>([]);
@@ -115,6 +119,16 @@ export default function MonEdit(props: MonEditProps) {
 
   useEffect(() => {
     generateSharedValue();
+    // Monitoreo nuevo dibujado a mano: el número de puntos sale de las hectáreas de la finca.
+    FarmFormTable.getForm()
+      .then((form) => {
+        farmHectaresRef.current = form?.hectareas ?? null;
+        const untouched = history.current.elements.length === 0 && !gpsTracedRef.current;
+        if (props.drawingData || !untouched || farmHectaresRef.current == null) return;
+        samplingPath.current = new Path(toScreen(samplingPathBasePoints(farmHectaresRef.current)), false);
+        generateSharedValue();
+      })
+      .catch((err) => console.log("No se pudieron leer las hectáreas de la finca", err));
   }, []);
 
   const handleLayout = (event: LayoutChangeEvent) => {
@@ -309,13 +323,45 @@ export default function MonEdit(props: MonEditProps) {
     };
     const { points: polygonPoints } = fitWithRotation(polygonMeters, area, GPS_FIT_MIN_SPAN_M, GPS_FIT_ROTATION_TOLERANCE);
 
+    // Área real del terreno: el trazado GPS está en metros.
+    const hectares = polygonAreaSquareMeters(polygonMeters) / 10000;
+    const pointsCount = samplingPointsForHectares(hectares);
+
+    gpsTracedRef.current = true;
     history.current = new History();
     polygon.current = new Path(polygonPoints);
-    samplingPath.current = new Path(defaultSamplingPathInside(polygonPoints), false);
+    samplingPath.current = new Path(defaultSamplingPathInside(polygonPoints, pointsCount), false);
     generateSharedValue();
     changeMode(MONITOR_MODE.EDIT);
     setShowGpsTracer(false);
-    showToast("Trazado GPS listo: ajuste el recorrido de muestreo");
+    offerFarmHectares(hectares, pointsCount);
+  };
+
+  // Propone guardar el área medida como extensión de la finca; sólo se guarda si el usuario acepta.
+  const offerFarmHectares = (hectares: number, pointsCount: number) => {
+    const rounded = Math.round(hectares * 100) / 100;
+    const current = farmHectaresRef.current;
+    const message =
+      `El terreno mide ≈ ${formatHectares(rounded)} ha (aproximado, depende de la precisión del GPS).\n` +
+      `Se pusieron ${pointsCount} puntos de muestreo; puede ajustarlos.` +
+      (current != null ? `\n\nLa finca tiene registradas ${formatHectares(current)} ha.` : "");
+    Alert.alert("Trazado GPS listo", message, [
+      { text: "Ahora no", style: "cancel" },
+      {
+        text: "Guardar en la finca",
+        onPress: () => {
+          FarmFormTable.setHectareas(rounded)
+            .then(() => {
+              farmHectaresRef.current = rounded;
+              showToast(`Extensión de la finca: ${formatHectares(rounded)} ha`);
+            })
+            .catch((err) => {
+              console.log("No se pudieron guardar las hectáreas de la finca", err);
+              showToast("No se pudo guardar la extensión de la finca");
+            });
+        },
+      },
+    ]);
   };
 
   const undoAction = ()=>{
@@ -389,7 +435,7 @@ export default function MonEdit(props: MonEditProps) {
               onPress={() => {
                 history.current = new History();
                 polygon.current = new Path(toScreen(polygonBasePoints));
-                samplingPath.current = new Path(toScreen(samplingPathBasePoints), false);
+                samplingPath.current = new Path(toScreen(samplingPathBasePoints(farmHectaresRef.current)), false);
                 generateSharedValue();
                 setShowResetModal(false);
               }}

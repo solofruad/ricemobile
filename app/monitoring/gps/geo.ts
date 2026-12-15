@@ -1,5 +1,6 @@
 import { Point } from "@/types/types";
 import Path from "../path/Path";
+import { DEFAULT_SAMPLING_POINTS, SAMPLING_POINTS_BY_HECTARES } from "@/constants/config";
 
 /** Una lectura del GPS. accuracy = radio de precisión en metros (null si el sistema no lo da). */
 export type GeoFix = {
@@ -34,6 +35,24 @@ export const toLocalMeters = (fix: { latitude: number; longitude: number }, orig
     x: (fix.longitude - origin.longitude) * m.lon,
     y: -(fix.latitude - origin.latitude) * m.lat,
   };
+};
+
+/** Área (m²) de un polígono cerrado en metros (fórmula del área por vértices / shoelace). */
+export const polygonAreaSquareMeters = (points: MeterPoint[]): number => {
+  let twiceArea = 0;
+  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    twiceArea += points[j].x * points[i].y - points[i].x * points[j].y;
+  }
+  return Math.abs(twiceArea) / 2;
+};
+
+/** Puntos de muestreo según las hectáreas (SAMPLING_POINTS_BY_HECTARES); sin hectáreas, la W de siempre. */
+export const samplingPointsForHectares = (hectares: number | null | undefined): number => {
+  if (hectares == null || !Number.isFinite(hectares) || hectares <= 0) return DEFAULT_SAMPLING_POINTS;
+  for (const [maxHectares, points] of SAMPLING_POINTS_BY_HECTARES) {
+    if (hectares <= maxHectares) return points;
+  }
+  return SAMPLING_POINTS_BY_HECTARES[SAMPLING_POINTS_BY_HECTARES.length - 1][1];
 };
 
 export const distanceMeters = (a: { latitude: number; longitude: number }, b: { latitude: number; longitude: number }) => {
@@ -183,11 +202,26 @@ const W_FRACTIONS: Point[] = [
 ];
 
 /**
- * W por defecto dentro del polígono. Se coloca sobre el rectángulo envolvente y,
- * si algún punto queda fuera (polígonos cóncavos), se mueve horizontalmente al
- * tramo interior más cercano en su misma altura, dejando un margen al borde.
+ * Zigzag de `count` puntos como fracción del rectángulo envolvente. Con 5 es la
+ * W de siempre; con otra cantidad alterna derecha/izquierda (0.77 / 0.2) con
+ * alturas repartidas por igual entre 1/6 y 5/6.
  */
-export const defaultSamplingPathInside = (polygon: Point[]): Point[] => {
+const zigzagFractions = (count: number): Point[] => {
+  if (count === W_FRACTIONS.length) return W_FRACTIONS;
+  if (count <= 1) return [{ x: 0.5, y: 0.5 }];
+  return Array.from({ length: count }, (_, i) => ({
+    x: i % 2 === 0 ? 0.77 : 0.2,
+    y: 1 / 6 + (i * (2 / 3)) / (count - 1),
+  }));
+};
+
+/**
+ * Recorrido de muestreo por defecto (zigzag de `count` puntos) dentro del polígono.
+ * Se coloca sobre el rectángulo envolvente y, si algún punto queda fuera
+ * (polígonos cóncavos), se mueve horizontalmente al tramo interior más cercano
+ * en su misma altura, dejando un margen al borde.
+ */
+export const defaultSamplingPathInside = (polygon: Point[], count: number = DEFAULT_SAMPLING_POINTS): Point[] => {
   if (polygon.length < 3) return [];
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const p of polygon) {
@@ -196,7 +230,7 @@ export const defaultSamplingPathInside = (polygon: Point[]): Point[] => {
   }
   const width = maxX - minX, height = maxY - minY;
 
-  return W_FRACTIONS.map((f) => {
+  return zigzagFractions(count).map((f) => {
     const point = { x: minX + f.x * width, y: minY + f.y * height };
     if (Path.isPointInsidePolygon(polygon, point)) return point;
 

@@ -101,3 +101,17 @@ export const GPS_FIT_HANDLE_MARGIN_PX = 14;
 export const GPS_FIT_MIN_SPAN_M = 1;
 // En el editor no se gira el trazado si sin girar ya ocupa al menos esta fracción de la mejor escala.
 export const GPS_FIT_ROTATION_TOLERANCE = 0.99;
+
+// --- Puntos de muestreo según el área del terreno (app/monitoring/gps/geo.ts) ---
+// PROVISIONAL: relación pendiente de confirmar con la tabla de Fedearroz.
+// [hectáreas máximas del rango, puntos de muestreo]. El último rango cubre todo lo mayor.
+export const SAMPLING_POINTS_BY_HECTARES: Array<[number, number]> = [
+  [1, 5],
+  [3, 7],
+  [5, 9],
+  [10, 12],
+  [20, 15],
+  [Infinity, 20],
+];
+// Puntos cuando no se conocen las hectáreas (la W de siempre).
+export const DEFAULT_SAMPLING_POINTS = 5;

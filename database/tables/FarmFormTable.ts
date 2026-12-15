@@ -111,6 +111,24 @@ export default class FarmFormTable {
     });
   }
 
+  // Guarda sólo la extensión (p. ej. medida con el trazado GPS, si el usuario la acepta).
+  // uploaded = 0 para que la sincronización actualice la finca en el backend.
+  static setHectareas (hectareas: number): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      this.ensureRow()
+        .then(() => Database.getDB())
+        .then(db => {
+          db.runAsync(
+            `UPDATE farm_form SET hectareas = ?, uploaded = 0, uploaded_at = NULL WHERE id = ?`,
+            [hectareas, SINGLETON_ID],
+          )
+            .then(() => resolve())
+            .catch(err => reject(err));
+        })
+        .catch(err => reject(err));
+    });
+  }
+
   // Marca la información como enviada exitosamente al servidor
   static markUploaded (): Promise<void> {
     return new Promise<void>((resolve, reject) => {
